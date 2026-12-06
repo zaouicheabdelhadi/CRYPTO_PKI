@@ -1,0 +1,346 @@
+{
+  "title": "Public-Key Infrastructure (PKI) Lab",
+  "description": "Hands-on training covering becoming a Certificate Authority, issuing and deploying your own HTTPS certificate, and Man-In-The-Middle attacks with and without a compromised CA, based on the SEED Labs PKI Lab.",
+  "prerequisites": [
+    "Basic Linux command line",
+    "Basic public-key cryptography concepts (public/private key pairs, digital signatures)",
+    "Basic familiarity with HTTPS/TLS and web servers"
+  ],
+  "outcomes": [
+    "You will understand how a root Certificate Authority is created and why its certificate is self-signed.",
+    "You will be able to generate a Certificate Signing Request with Subject Alternative Names, and sign it with your own CA.",
+    "You will be able to deploy a CA-signed certificate on an Apache HTTPS server, including troubleshooting a passphrase-protected private key.",
+    "You will be able to demonstrate how PKI defeats a Man-In-The-Middle attack, and what happens to that protection when the root CA itself is compromised."
+  ],
+  "state": "UNRELEASED",
+  "show_stepper_bar": true,
+  "levels": [
+    {
+      "title": "Introduction",
+      "level_type": "INFO_LEVEL",
+      "order": 0,
+      "estimated_duration": 0,
+      "minimal_possible_solve_time": null,
+      "content": "# General information: please read carefully\n\n* This training is directly based on the **SEED Labs Public-Key Infrastructure (PKI) Lab** (Wenliang Du). The attached PDF handout is your reference material - keep it open while you work.\n* The original lab runs the certificate-generation steps on a desktop VM and the web server inside a Docker container that shares a folder with that VM. This sandbox keeps the exact same two roles, but as two real, separate machines on the same LAN: `client` (where you create your CA and do all your certificate work, and where you browse with Firefox) and `server` (Apache, where you deploy your certificates). There is **no shared folder** between them - copying files across (`scp`) is a real step you must do yourself.\n* The domain names used in this sandbox are **different for every sandbox** (no copy/pasting \"bank32.com\" or \"example.com\" from the PDF) - you will discover them on `client`.\n* This lab needs no packet sniffing anywhere - every task here is about certificates, OpenSSL and Apache configuration, not network traffic analysis.\n* The solution of a level **will be required** in later levels. Do not try to skip ahead.\n* If you get stuck, you may use the hints (they cost points) or search the attached PDF and online OpenSSL documentation.\n* This game is for educational purposes only, performed inside an isolated sandbox you are authorized to use. Never deploy a self-signed root CA you control onto a machine you do not own.\n* Scoring: this training is graded out of **20 points**. Every hint you open has a penalty between **0.5 and 2 points**, deducted from that level's score.\n\n# Storyline intro\n\nYou are a security trainee at a small consultancy. Your mentor wants you to understand Public-Key Infrastructure from the ground up: becoming a certificate authority yourself, issuing a certificate for your own HTTPS site, and then seeing exactly how (and why) PKI defeats Man-In-The-Middle attacks - and what happens when the root of trust itself is compromised."
+    },
+    {
+      "title": "Get Access",
+      "level_type": "ACCESS_LEVEL",
+      "order": 1,
+      "estimated_duration": 0,
+      "minimal_possible_solve_time": null,
+      "passkey": "start",
+      "cloud_content": "Your first task is to access the sandbox, where you will complete all following tasks. This lab uses two machines, `client` (10.10.0.2) and `server` (10.10.0.3). You will do almost everything on `client`, including browsing with Firefox for the certificate-import steps, so you need **GUI access** to it, not just SSH.\n\nAfter you have successfully connected, submit the answer **`start`**.\n\n### Sandbox access\n1. In the topology overview on the right, right-click on **`client`** and then click on **`Open GUI`**, and a new pop-up window will appear with a full desktop and Firefox.\n2. Login with username **`seed`** and password **`dees`**.\n3. From a terminal inside that desktop, you can `ssh seed@10.10.0.3` (same password) whenever you need to work on `server`.\n\nAlternatively, you can use SSH directly to connect to `client` instead of the GUI for the command-line parts of this lab, but you will still need the GUI (or an X11/VNC path of your own) for the Firefox steps in later levels. See [documentation](https://docs.platform.cyberrange.cz/user-guide-advanced/sandboxes/sandbox-access/#user-access) for more details.",
+      "local_content": "This sandbox has not been tested for use with local sandbox."
+    },
+    {
+      "title": "Becoming a Certificate Authority",
+      "level_type": "TRAINING_LEVEL",
+      "order": 2,
+      "estimated_duration": 6,
+      "minimal_possible_solve_time": null,
+      "answer": "CA:TRUE",
+      "answer_variable_name": null,
+      "content": "Read Task 1 (\"Becoming a Certificate Authority (CA)\") of the attached PKI Lab PDF. Work on `client`, inside `~/pki-lab`.\n\n1. Copy `/usr/lib/ssl/openssl.cnf` into your working directory.\n2. In its `[ CA_default ]` section, uncomment `unique_subject = no`, and make sure the `dir` it points at exists with the `certs`, `crl_dir` and `new_certs_dir` subdirectories, an empty `index.txt` file, and a `serial` file containing a starting number (e.g. `1000`).\n3. Generate your own self-signed root CA certificate:\n```\nopenssl req -x509 -newkey rsa:4096 -sha256 -days 3650 \\\n        -keyout ca.key -out ca.crt \\\n        -subj \"/CN=www.yourCA.com/O=Your CA LTD./C=US\" \\\n        -passout pass:yourpassword\n```\n4. Decode it: `openssl x509 -in ca.crt -text -noout`\n\n**Do not lose `ca.key` or its passphrase** - you will need both again in Tasks 3 and 6.\n\nThe flag is the exact value of the X.509v3 extension field that proves this certificate belongs to a CA (as printed by `openssl x509 -text`, two lines, e.g. `X509v3 Basic Constraints: critical` followed by a value - the flag is just that value).",
+      "solution": "```\nseed@client:~/pki-lab$ openssl x509 -in ca.crt -text -noout\n...\n            X509v3 Basic Constraints: critical\n                CA:TRUE\n...\n```\n`CA:TRUE` under `X509v3 Basic Constraints` is what marks this certificate as belonging to a Certificate Authority (and lets it sign other certificates). Since `Issuer` and `Subject` are identical, it is also self-signed - the root of trust has to start somewhere unconditionally trusted.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "Where do I find the Basic Constraints field?",
+          "content": "Run `openssl x509 -in ca.crt -text -noout` and look near the `X509v3 extensions:` section for a line starting with `X509v3 Basic Constraints:`.",
+          "hint_penalty": 0.5,
+          "order": 0
+        },
+        {
+          "title": "What proves self-signing?",
+          "content": "Compare the `Issuer:` and `Subject:` lines at the top of the decoded certificate - for a self-signed certificate they are identical.",
+          "hint_penalty": 0.5,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 2.5,
+      "variant_answers": false,
+      "reference_solution": [
+        {
+          "state_name": "ca_created",
+          "prereq_state": [],
+          "cmd": "openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -keyout ca.key -out ca.crt",
+          "cmd_type": "bash-command",
+          "cmd_regex": "openssl req .*-x509.*-newkey rsa:4096.*-keyout ca\\.key.*-out ca\\.crt",
+          "optional": false
+        }
+      ],
+      "mitre_techniques": [],
+      "expected_commands": [],
+      "commands_required": false
+    },
+    {
+      "title": "Find Your Personalized Domain",
+      "level_type": "TRAINING_LEVEL",
+      "order": 3,
+      "estimated_duration": 2,
+      "minimal_possible_solve_time": null,
+      "answer": null,
+      "answer_variable_name": "custom_domain_label",
+      "content": "The PDF's own example uses `bank32.com` (or, for students, `<lastname><year>.com`). In this sandbox, your personal domain label is different and was dropped on `client` when the sandbox was built.\n\nRead `~/your_domain_label.txt` on `client`.\n\nIt is already mapped to the server's IP (10.10.0.3) in `/etc/hosts` for you - you will need this domain for Tasks 2, 3 and 4.\n\nThe flag is the label itself (just the word before `.com`, e.g. for `www.foo123.com` the flag is `foo123`).",
+      "solution": "```\nseed@client:~$ cat your_domain_label.txt\nUse this as the domain for YOUR OWN CA-signed certificate...\nwww.<custom_domain_label>.com\n```\nThe label between `www.` and `.com` is the flag, and is specific to this sandbox.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "Where is the file?",
+          "content": "It's in the `seed` user's home directory: `cat ~/your_domain_label.txt`.",
+          "hint_penalty": 0.5,
+          "order": 0
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 2,
+      "variant_answers": true,
+      "reference_solution": [
+        {
+          "state_name": "domain_label_found",
+          "prereq_state": [
+            "ca_created"
+          ],
+          "cmd": "cat ~/your_domain_label.txt",
+          "cmd_type": "bash-command",
+          "cmd_regex": "cat .*your_domain_label\\.txt",
+          "optional": false
+        }
+      ],
+      "mitre_techniques": [],
+      "expected_commands": [],
+      "commands_required": false
+    },
+    {
+      "title": "Generate and Sign Your Server Certificate",
+      "level_type": "TRAINING_LEVEL",
+      "order": 4,
+      "estimated_duration": 8,
+      "minimal_possible_solve_time": null,
+      "answer": "copy_extensions = copy",
+      "answer_variable_name": null,
+      "content": "Read Tasks 2 (\"Generating a Certificate Request for Your Web Server\") and 3 (\"Generating a Certificate for your server\") of the attached PDF. Use your personalized domain from the previous level in place of `bank32.com`.\n\n1. Generate a CSR for `www.<your_domain_label>.com`, with **two alternative names** added via `-addext \"subjectAltName = DNS:..., DNS:..., DNS:...\"` (the field must also repeat the common name itself, or it won't be accepted as valid).\n2. In your copy of the OpenSSL config file, uncomment the line that allows the `openssl ca` command to copy extension fields (including your SAN) from the request into the final certificate.\n3. Sign the CSR with your own CA (`ca.crt` / `ca.key` from the previous level), using the `policy_anything` policy.\n4. Confirm the alternative names made it into the final certificate: `openssl x509 -in server.crt -text -noout`.\n\nThe flag is the exact configuration line (uncommented) that had to be enabled for this to work.",
+      "solution": "```\n# in myCA_openssl.cnf, under [ CA_default ]:\ncopy_extensions = copy\n```\nWithout this, `openssl ca` deliberately drops extension fields (including `subjectAltName`) from the request for security reasons, so the final certificate would be missing the alternative names you added to the CSR.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "Where is this option?",
+          "content": "It's in the same configuration file copied from `/usr/lib/ssl/openssl.cnf`, commented out by default with a comment above it reading \"Extension copying option: use with caution.\"",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "What's the exact line?",
+          "content": "`copy_extensions = copy` (no leading `#`).",
+          "hint_penalty": 0.5,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 3.5,
+      "variant_answers": false,
+      "reference_solution": [
+        {
+          "state_name": "server_cert_signed",
+          "prereq_state": [
+            "domain_label_found"
+          ],
+          "cmd": "openssl ca -config myCA_openssl.cnf -policy policy_anything -in server.csr -out server.crt -cert ca.crt -keyfile ca.key",
+          "cmd_type": "bash-command",
+          "cmd_regex": "openssl ca .*-policy policy_anything.*-in server\\.csr.*-out server\\.crt",
+          "optional": false
+        }
+      ],
+      "mitre_techniques": [],
+      "expected_commands": [],
+      "commands_required": false
+    },
+    {
+      "title": "Deploy Your HTTPS Site",
+      "level_type": "TRAINING_LEVEL",
+      "order": 5,
+      "estimated_duration": 10,
+      "minimal_possible_solve_time": null,
+      "answer": null,
+      "answer_variable_name": "flag_deploy",
+      "content": "Read Task 4 (\"Deploying Certificate in an Apache-Based HTTPS Website\") of the attached PDF.\n\n1. Copy your `server.crt` and `server.key` from `client` to `server` (there is no shared folder here - use `scp`, e.g. `scp server.crt server.key seed@10.10.0.3:/home/seed/certs/`).\n2. On `server`, write your own VirtualHost file under `/etc/apache2/sites-available/` for `www.<your_domain_label>.com`, with `DocumentRoot /var/www/<your_domain_label>` and the two `SSLCertificateFile` / `SSLCertificateKeyFile` directives pointing at the files you copied. A non-functional reference example (adapted from the PDF's own `bank32.com` example) is at `~/examples/apache_vhost_example.conf` on `server`.\n3. Enable your site (`a2ensite`) and restart Apache. If your private key has a passphrase, Apache cannot prompt for it when restarted as a background service - work out how the PDF suggests dealing with this (hint: you can create a copy of the key without a passphrase).\n4. On `client`, point Firefox to `https://www.<your_domain_label>.com`. It will not work yet - your browser doesn't trust your own CA. Fix that by importing `ca.crt` into Firefox (`about:preferences#privacy` -> `View Certificates` -> `Authorities` tab -> `Import` -> \"Trust this CA to identify web sites\").\n5. Reload the page. It should now load cleanly, with a flag on it.\n\nThe flag is the text shown on the page.",
+      "solution": "Once the certificate chain is correct (own CA imported into Firefox) and the certificate's name matches the URL you're visiting, the page `/var/www/<your_domain_label>/index.html` loads over HTTPS with no warning, showing a line `Flag: <flag_deploy>` - that value is specific to this sandbox.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "Apache won't start / keeps asking for a password",
+          "content": "A passphrase-protected private key blocks Apache's normal (non-interactive) startup. Strip the passphrase into a separate file, e.g. `openssl rsa -in server.key -out server-nopass.key`, and point `SSLCertificateKeyFile` at that file instead.",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "Firefox still refuses the connection",
+          "content": "You must import `ca.crt` (not `server.crt`) into Firefox's Authorities list, and tick \"Trust this CA to identify web sites\".",
+          "hint_penalty": 1,
+          "order": 1
+        },
+        {
+          "title": "Where exactly is the flag?",
+          "content": "It's printed directly on the page served at `https://www.<your_domain_label>.com/` once everything above is correct.",
+          "hint_penalty": 0.5,
+          "order": 2
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 4,
+      "variant_answers": true,
+      "reference_solution": [
+        {
+          "state_name": "site_deployed",
+          "prereq_state": [
+            "server_cert_signed"
+          ],
+          "cmd": "curl -s https://www.<your_domain_label>.com/ --cacert ca.crt",
+          "cmd_type": "bash-command",
+          "cmd_regex": "curl .*https://www\\..*\\.com.*--cacert",
+          "optional": false
+        }
+      ],
+      "mitre_techniques": [],
+      "expected_commands": [],
+      "commands_required": false
+    },
+    {
+      "title": "Discover Your MITM Target",
+      "level_type": "TRAINING_LEVEL",
+      "order": 6,
+      "estimated_duration": 2,
+      "minimal_possible_solve_time": null,
+      "answer": null,
+      "answer_variable_name": "target_domain_label",
+      "content": "Before launching the attacks in Tasks 5 and 6 of the PDF, read `~/your_mitm_target.txt` on `client` to find the \"popular website\" you will impersonate in this sandbox (it stands in for the PDF's own choice of a real banking or social-network site).\n\nNote that, unlike your own domain, this one is **not yet** in `/etc/hosts` - adding that mapping is part of the next level.\n\nThe flag is the label itself (the word before `.net`).",
+      "solution": "```\nseed@client:~$ cat your_mitm_target.txt\n...\nwww.<target_domain_label>.net\n```",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "Where is the file?",
+          "content": "`cat ~/your_mitm_target.txt` on `client`.",
+          "hint_penalty": 0.5,
+          "order": 0
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 2,
+      "variant_answers": true,
+      "reference_solution": [
+        {
+          "state_name": "mitm_target_found",
+          "prereq_state": [
+            "site_deployed"
+          ],
+          "cmd": "cat ~/your_mitm_target.txt",
+          "cmd_type": "bash-command",
+          "cmd_regex": "cat .*your_mitm_target\\.txt",
+          "optional": false
+        }
+      ],
+      "mitre_techniques": [],
+      "expected_commands": [],
+      "commands_required": false
+    },
+    {
+      "title": "MITM Attack Without a Matching Certificate",
+      "level_type": "TRAINING_LEVEL",
+      "order": 7,
+      "estimated_duration": 8,
+      "minimal_possible_solve_time": null,
+      "answer": "62",
+      "answer_variable_name": null,
+      "content": "Read Task 5 (\"Launching a Man-In-The-Middle Attack\") of the attached PDF.\n\n1. On `server`, add a **second** VirtualHost on port 443 for `ServerName www.<target_domain_label>.net` (same Apache instance - it will pick between your two sites using the SNI hostname). Point its `SSLCertificateFile`/`SSLCertificateKeyFile` at the **same certificate you used for your own site** (the PDF explains why: in the real world you cannot get a valid certificate for a domain you don't own).\n2. On `client`, emulate a DNS cache poisoning attack by adding `10.10.0.3 www.<target_domain_label>.net` to `/etc/hosts`.\n3. Try to visit `https://www.<target_domain_label>.net` - first in Firefox (even though your CA is already trusted, observe what happens), then from the command line with:\n```\nopenssl s_client -connect 10.10.0.3:443 -servername www.<target_domain_label>.net \\\n        -verify_hostname www.<target_domain_label>.net -CAfile ca.crt </dev/null 2>/dev/null \\\n        | grep \"Verify return code\"\n```\n\nThe flag is the numeric OpenSSL verification error code returned.",
+      "solution": "Even though the certificate is signed by a CA you (and your browser) already trust, its Subject/SAN list only contains your own domain, not `www.<target_domain_label>.net`. `openssl s_client ... -verify_hostname www.<target_domain_label>.net` reports:\n```\nVerify return code: 62 (Hostname mismatch)\n```\n`62` is `X509_V_ERR_HOSTNAME_MISMATCH`. This is exactly what PKI's hostname-matching policy is supposed to catch: trusting the issuing CA is not enough, the certificate must also actually name the site you're visiting.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "Don't forget -CAfile",
+          "content": "Your root CA is not in the system trust store, so `openssl s_client` needs `-CAfile ca.crt` or it will report a different error (unable to get local issuer certificate) regardless of the hostname.",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "What does error 62 mean?",
+          "content": "It is `X509_V_ERR_HOSTNAME_MISMATCH` - the chain of trust is fine, but the name presented in the certificate does not match the name you asked for.",
+          "hint_penalty": 1,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 3,
+      "variant_answers": false,
+      "reference_solution": [
+        {
+          "state_name": "mitm_mismatch_observed",
+          "prereq_state": [
+            "mitm_target_found"
+          ],
+          "cmd": "openssl s_client -connect 10.10.0.3:443 -servername www.<target_domain_label>.net -verify_hostname www.<target_domain_label>.net -CAfile ca.crt",
+          "cmd_type": "bash-command",
+          "cmd_regex": "openssl s_client .*-verify_hostname.*-CAfile ca\\.crt",
+          "optional": false
+        }
+      ],
+      "mitre_techniques": [],
+      "expected_commands": [],
+      "commands_required": false
+    },
+    {
+      "title": "MITM Attack With a Compromised CA",
+      "level_type": "TRAINING_LEVEL",
+      "order": 8,
+      "estimated_duration": 8,
+      "minimal_possible_solve_time": null,
+      "answer": "0",
+      "answer_variable_name": null,
+      "content": "Read Task 6 (\"Launching a Man-In-The-Middle Attack with a Compromised CA\") of the attached PDF. Assume the root CA you created in the first level has now been compromised - in practice, this simply means you (the attacker) still have `ca.key` and its passphrase.\n\n1. On `client`, generate a brand-new CSR and sign it with your own `ca.key`, this time with `CN=www.<target_domain_label>.net` (matching SAN).\n2. Copy this new certificate/key pair to `server` and update the second VirtualHost from the previous level to use it instead of your own site's certificate.\n3. Repeat both checks from the previous level (Firefox, and `openssl s_client ... -verify_hostname www.<target_domain_label>.net -CAfile ca.crt`).\n\nThe flag is the numeric OpenSSL verification return code now.",
+      "solution": "This time the forged certificate's CN/SAN genuinely contains `www.<target_domain_label>.net`, and it is signed by the same root CA your browser (and `-CAfile ca.crt`) already trusts. `openssl s_client` now reports:\n```\nVerify return code: 0 (ok)\n```\nand Firefox shows no warning at all when visiting the redirected site - a victim would have absolutely no way to tell they are talking to an attacker. This is exactly the consequence the PDF asks you to demonstrate: PKI only protects you as long as every CA your browser trusts is actually trustworthy. A single compromised CA can forge a valid-looking certificate for *any* domain, which is why compromised CAs are revoked/distrusted industry-wide the moment they're discovered.",
+      "solution_penalized": true,
+      "hints": [
+        {
+          "title": "What's different from the previous level?",
+          "content": "This time, actually put `www.<target_domain_label>.net` in the CSR's CN and `-addext subjectAltName`, instead of reusing your own site's certificate.",
+          "hint_penalty": 1,
+          "order": 0
+        },
+        {
+          "title": "What return code do I expect?",
+          "content": "`0` means the certificate chain AND the hostname both check out - `Verify return code: 0 (ok)`.",
+          "hint_penalty": 1,
+          "order": 1
+        }
+      ],
+      "incorrect_answer_limit": 10,
+      "attachments": [],
+      "max_score": 3,
+      "variant_answers": false,
+      "reference_solution": [
+        {
+          "state_name": "mitm_full_success",
+          "prereq_state": [
+            "mitm_mismatch_observed"
+          ],
+          "cmd": "openssl s_client -connect 10.10.0.3:443 -servername www.<target_domain_label>.net -verify_hostname www.<target_domain_label>.net -CAfile ca.crt",
+          "cmd_type": "bash-command",
+          "cmd_regex": "openssl s_client .*-verify_hostname.*-CAfile ca\\.crt",
+          "optional": false
+        }
+      ],
+      "mitre_techniques": [],
+      "expected_commands": [],
+      "commands_required": false
+    }
+  ],
+  "estimated_duration": 44,
+  "variant_sandboxes": false
+}

@@ -1,0 +1,78 @@
+---
+- name: Install Apache
+  apt:
+    name: apache2
+    update_cache: yes
+
+- name: Enable Apache's SSL module (a2enmod ssl)
+  command: a2enmod ssl
+  args:
+    creates: /etc/apache2/mods-enabled/ssl.load
+  notify: Restart apache2
+
+- name: Disable the default HTTPS site (snakeoil cert) to avoid *:443 clashes
+  command: a2dissite default-ssl
+  args:
+    removes: /etc/apache2/sites-enabled/default-ssl.conf
+  notify: Restart apache2
+
+- name: Make sure Apache is enabled and started (serves plain HTTP by default)
+  systemd:
+    name: apache2
+    enabled: yes
+    state: started
+
+# ---------------------------------------------------------------------
+# Task 4 target: the student's own DocumentRoot + flag page. Reachable
+# only once they have generated+signed their own certificate on "client",
+# copied it here (no shared Docker volume in this sandbox - a real scp),
+# and written their own working VirtualHost (see the reference example
+# below for the shape, adapted from the PDF's bank32.com example).
+# ---------------------------------------------------------------------
+- name: Create the DocumentRoot for the student's own site
+  file:
+    path: "/var/www/{{ custom_domain_label }}"
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: '0755'
+
+- name: Drop the flag page (level "Deploy your HTTPS site")
+  template:
+    src: index.html.j2
+    dest: "/var/www/{{ custom_domain_label }}/index.html"
+    owner: www-data
+    group: www-data
+    mode: '0644'
+  no_log: true
+
+# ---------------------------------------------------------------------
+# A place for the student to scp their cert/key pair(s) into - this
+# stands in for the PDF's "/certs" folder inside the container, which
+# was populated automatically by the Dockerfile. Here there is no shared
+# volume between "client" (where the CA lives) and "server" (this
+# machine), so copying the files across is a real, graded step.
+# ---------------------------------------------------------------------
+- name: Create a folder for the student's uploaded certificates/keys
+  file:
+    path: /home/seed/certs
+    state: directory
+    owner: seed
+    group: seed
+    mode: '0750'
+
+- name: Create an examples folder for the student
+  file:
+    path: /home/seed/examples
+    state: directory
+    owner: seed
+    group: seed
+    mode: '0755'
+
+- name: Drop a non-functional reference VirtualHost example (not loaded by Apache)
+  copy:
+    src: apache_vhost_example.conf
+    dest: /home/seed/examples/apache_vhost_example.conf
+    owner: seed
+    group: seed
+    mode: '0644'

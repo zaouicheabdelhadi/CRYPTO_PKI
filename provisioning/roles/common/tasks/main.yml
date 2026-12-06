@@ -1,0 +1,14 @@
+---
+- name: Update apt cache
+  apt:
+    update_cache: yes
+    cache_valid_time: 3600
+
+- name: Install common tools on every host
+  apt:
+    name:
+      - net-tools
+      - unzip
+      - openssl
+      - curl
+    update_cache: yes

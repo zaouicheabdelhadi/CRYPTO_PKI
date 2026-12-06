@@ -1,0 +1,52 @@
+name: pki-lab
+
+hosts:
+  - name: client
+    base_box:
+      image: seed
+      mgmt_user: ubuntu
+    flavor: m1.medium
+
+  - name: server
+    base_box:
+      image: seed
+      mgmt_user: ubuntu
+    flavor: m1.medium
+
+routers:
+  - name: router
+    base_box:
+      image: debian-12-x86_64
+      mgmt_user: debian
+    flavor: m1.medium
+
+wan:
+  name: internet-connection
+  cidr: 100.100.100.0/24
+
+networks:
+  # Only two hosts are needed for this lab: "client" plays every role the
+  # SEED Labs PKI Lab PDF gives to the single VM (certificate authority
+  # operator, Firefox browser, and the "victim" whose /etc/hosts gets
+  # poisoned in the MITM tasks), and "server" plays the role of the
+  # Docker container that hosts Apache in the PDF. This keeps the whole
+  # lab at 2 hosts + 1 router = 3 VMs total.
+  - name: pki-lan
+    cidr: 10.10.0.0/24
+    accessible_by_user: True
+
+net_mappings:
+  - host: client
+    network: pki-lan
+    ip: 10.10.0.2
+
+  - host: server
+    network: pki-lan
+    ip: 10.10.0.3
+
+router_mappings:
+  - router: router
+    network: pki-lan
+    ip: 10.10.0.1
+
+groups: []

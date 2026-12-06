@@ -1,0 +1,111 @@
+---
+# ---------------------------------------------------------------------
+# DNS setup equivalent (PDF section 2): map the student's OWN domain to
+# the server's IP so Task 4 (deploying + browsing their own HTTPS site)
+# works out of the box. The MITM target domain is deliberately left
+# unmapped here - adding that entry themselves (to emulate a DNS cache
+# poisoning attack, exactly as the PDF's Task 5 Step 2 describes) is part
+# of the graded task, not something provisioning should do for them.
+# ---------------------------------------------------------------------
+- name: Map the student's own domain to the server's IP
+  lineinfile:
+    path: /etc/hosts
+    line: "10.10.0.3 www.{{ custom_domain_label }}.com"
+    create: yes
+
+- name: Create a working directory for the CA/certificate work
+  file:
+    path: /home/seed/pki-lab
+    state: directory
+    owner: seed
+    group: seed
+    mode: '0755'
+
+# ---------------------------------------------------------------------
+# Personalized labels (APG variables - different for every sandbox, see
+# variables.yml). Students must read these from the files below rather
+# than guessing or copy/pasting the PDF's own examples ("bank32",
+# "example.com").
+# ---------------------------------------------------------------------
+- name: Drop the personalized own-domain label (level "Find your personalized domain")
+  copy:
+    dest: /home/seed/your_domain_label.txt
+    owner: seed
+    group: seed
+    mode: '0644'
+    content: |
+      Use this as the domain for YOUR OWN CA-signed certificate
+      (Tasks 1-4 of the PKI Lab PDF): www.{{ custom_domain_label }}.com
+
+      It is already mapped to the server's IP (10.10.0.3) in /etc/hosts.
+  no_log: true
+
+- name: Drop the personalized MITM-target label (level "Discover your MITM target")
+  copy:
+    dest: /home/seed/your_mitm_target.txt
+    owner: seed
+    group: seed
+    mode: '0644'
+    content: |
+      This is the "popular website" you will impersonate in Tasks 5 and 6
+      of the PKI Lab PDF (it stands in for the PDF's own
+      bank/social-network example - it does not need to, and does not,
+      exist anywhere outside this sandbox): www.{{ target_domain_label }}.net
+
+      It is NOT yet mapped in /etc/hosts - adding that mapping yourself is
+      part of Task 5 (it emulates the result of a DNS cache poisoning
+      attack, exactly as the PDF describes).
+  no_log: true
+
+- name: Drop an OpenSSL command cheat-sheet (reminders only, not the full answer)
+  copy:
+    dest: /home/seed/pki_cheatsheet.txt
+    owner: seed
+    group: seed
+    mode: '0644'
+    content: |
+      Quick reminders (full command lines and all @@@@ values are on you -
+      this is NOT the full answer, see the attached PDF for the detailed
+      walk-through of every step):
+
+      Work inside ~/pki-lab for all of this.
+
+      Task 1 - become a CA (self-signed root certificate):
+        cp /usr/lib/ssl/openssl.cnf .
+        # edit the [ CA_default ] section: uncomment "unique_subject = no",
+        # make sure "dir = ./demoCA" (or your own folder) exists with
+        # subdirectories certs/, crl/, newcerts/, an empty index.txt and a
+        # serial file containing a number such as 1000.
+        openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 \
+                -keyout ca.key -out ca.crt \
+                -subj "/CN=.../O=.../C=..." -passout pass:...
+
+      Look at a certificate/key:
+        openssl x509 -in ca.crt -text -noout
+        openssl rsa  -in ca.key -text -noout
+
+      Task 2 - CSR for your own domain, with 2 alternative names:
+        openssl req -newkey rsa:2048 -sha256 \
+                -keyout server.key -out server.csr \
+                -subj "/CN=www.<your_domain_label>/O=.../C=..." \
+                -passout pass:... \
+                -addext "subjectAltName = DNS:www.<your_domain_label>, DNS:<alt1>, DNS:<alt2>"
+
+      Task 3 - sign it with your own CA (copy_extensions = copy must be
+      uncommented in your copy of the config file for the SAN to survive):
+        openssl ca -config myCA_openssl.cnf -policy policy_anything \
+                -md sha256 -days 3650 \
+                -in server.csr -out server.crt -batch \
+                -cert ca.crt -keyfile ca.key
+
+      Getting the key+cert onto the server (no shared Docker volume here -
+      this is a real second machine):
+        scp server.crt server.key seed@10.10.0.3:/home/seed/
+
+      Task 5/6 - checking what a server's certificate actually proves
+      (useful for the flags in both MITM levels - remember -CAfile has to
+      point at YOUR root CA, it is not in the system trust store):
+        openssl s_client -connect 10.10.0.3:443 -servername <name> \
+                -verify_hostname <name> -CAfile ca.crt </dev/null 2>/dev/null \
+                | grep "Verify return code"
+  no_log: true
